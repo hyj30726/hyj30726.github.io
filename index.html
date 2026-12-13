@@ -330,6 +330,40 @@ details.f p{color:var(--sub);margin-top:8px;font-size:15px}
 @media(max-width:420px){.mg-grid{gap:.4rem}.mg-card{font-size:.78rem;padding:.2rem}}
 @media(prefers-reduced-motion:reduce){.mg-card{transition:none;animation:none!important}}
 
+
+/* newly posted guestbook entry */
+.entry-new{
+  border-color:#dfb92f;
+  box-shadow:0 0 0 3px rgba(223,185,47,.14),0 12px 28px rgba(151,119,20,.12);
+  animation:guestbook-entry-glow 1.25s ease-in-out 4;
+}
+.entry-new-badge{
+  display:inline-flex;
+  align-items:center;
+  border:1px solid #e2c44c;
+  border-radius:999px;
+  padding:1px 9px;
+  background:#fff4c4;
+  color:#674f00;
+  font-size:12px;
+  font-weight:700;
+  line-height:1.6;
+  white-space:nowrap;
+}
+[data-theme="dark"] .entry-new{
+  border-color:#c9a92f;
+  box-shadow:0 0 0 3px rgba(201,169,47,.18),0 12px 28px rgba(0,0,0,.2);
+}
+[data-theme="dark"] .entry-new-badge{
+  border-color:#a98b28;
+  background:#45380f;
+  color:#ffe58a;
+}
+@keyframes guestbook-entry-glow{
+  0%,100%{box-shadow:0 0 0 3px rgba(223,185,47,.14),0 12px 28px rgba(151,119,20,.12)}
+  50%{box-shadow:0 0 0 6px rgba(223,185,47,.22),0 14px 32px rgba(151,119,20,.18)}
+}
+@media(prefers-reduced-motion:reduce){.entry-new{animation:none}}
 </style>
 </head>
 <body>
@@ -711,9 +745,12 @@ const guestbookSubmit=guestbookForm.querySelector('button[type="submit"]');
 let guestbookCloud=null;
 let guestbookReactionIds=new Set();
 let guestbookUnsubscribe=null;
+let lastGuestbookSnapshot=null;
+const recentGuestbookEntryTimers=new Map();
 let replyUnsubscribes=[];
 let guestbookReactionUnsubscribes=[];
 function renderGuestbook(snapshot){
+  lastGuestbookSnapshot=snapshot;
   replyUnsubscribes.forEach(unsubscribe=>unsubscribe());
   replyUnsubscribes=[];
   guestbookReactionUnsubscribes.forEach(unsubscribe=>unsubscribe());
@@ -725,8 +762,14 @@ function renderGuestbook(snapshot){
   snapshot.docs.forEach(entryDoc=>{
     const entry=entryDoc.data();
     const article=h("article","entry box");
+    article.dataset.entryId=entryDoc.id;
     const header=h("div","eh");
-    header.append(h("b",null,entry.name||"익명"),h("span",null,cloudTime(entry.createdAt)));
+    header.append(h("b",null,entry.name||"익명"));
+    if(recentGuestbookEntryTimers.has(entryDoc.id)){
+      article.classList.add("entry-new");
+      header.append(h("span","entry-new-badge","방금 등록"));
+    }
+    header.append(h("span",null,cloudTime(entry.createdAt)));
     article.append(header,h("p","et",entry.text||""));
     const actions=h("div","ea");
     const heart=h("button","rbtn",`💛 공감 ${Number(entry.heartCount)||0}`);
@@ -799,6 +842,21 @@ function renderGuestbook(snapshot){
     },error=>{gbStatus.textContent=cloudErrorMessage(error,"댓글 불러오기")});
     replyUnsubscribes.push(unsubscribe);
   });
+}
+function highlightRecentGuestbookEntry(entryId){
+  const previousTimer=recentGuestbookEntryTimers.get(entryId);
+  if(previousTimer)window.clearTimeout(previousTimer);
+  const timer=window.setTimeout(()=>{
+    recentGuestbookEntryTimers.delete(entryId);
+    const article=Array.from(document.querySelectorAll(".entry[data-entry-id]"))
+      .find(item=>item.dataset.entryId===entryId);
+    if(article){
+      article.classList.remove("entry-new");
+      article.querySelector(".entry-new-badge")?.remove();
+    }
+  },5000);
+  recentGuestbookEntryTimers.set(entryId,timer);
+  if(lastGuestbookSnapshot)renderGuestbook(lastGuestbookSnapshot);
 }
 function sdkQuery(cloud,collectionName,entryId,subcollectionName){
   const {db,sdk}=cloud;
@@ -878,7 +936,7 @@ guestbookForm.onsubmit=async event=>{
   guestbookSubmit.disabled=true;
   try{
     const {db,user,sdk}=guestbookCloud;
-    await sdk.addDoc(sdk.collection(db,"profileGuestbook"),{
+    const savedEntry=await sdk.addDoc(sdk.collection(db,"profileGuestbook"),{
       authorUid:user.uid,
       name:$("gbname").value.trim()||"익명",
       text,
@@ -888,6 +946,7 @@ guestbookForm.onsubmit=async event=>{
     $("gbtext").value="";
     $("cnt").textContent="0 / 200";
     gbStatus.textContent="글을 공개 방명록에 저장했어요.";
+    highlightRecentGuestbookEntry(savedEntry.id);
   }catch(error){gbStatus.textContent=cloudErrorMessage(error,"방명록 저장")}
   finally{guestbookSubmit.disabled=false}
 };
